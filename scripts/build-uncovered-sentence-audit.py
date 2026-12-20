@@ -35,6 +35,7 @@ DEFAULT_NER_KERNEL = Path.home() / "code" / "storage" / "futon6" / "data" / "ner
 # identical semantics.
 sys.path.insert(0, str(ROOT / "src"))
 from futon6 import structure_seed as _ss
+from futon6 import promotion_cycle as _promotion_cycle
 
 STRUCTURE_CUE_WORDS = _ss.STRUCTURE_CUE_WORDS
 STRUCTURE_CUE_LEMMAS = _ss.STRUCTURE_CUE_LEMMAS
@@ -128,6 +129,24 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         dest="learned_anticlobber",
         action="store_false",
         help="Disable the anti-clobber filter; useful for inspecting all firings.",
+    )
+    parser.add_argument(
+        "--promotion-cycle-out",
+        type=Path,
+        default=None,
+        help="Write the measured promotion-cycle record (default: <out-dir>/promotion-cycle.json).",
+    )
+    parser.add_argument(
+        "--promotion-history-json",
+        type=Path,
+        default=None,
+        help="Optional JSON list of earlier promotion-cycle reports for episode checks.",
+    )
+    parser.add_argument(
+        "--loss-of-loss-epsilon",
+        type=float,
+        default=_promotion_cycle.DEFAULT_EPSILON,
+        help="Stop when aggregate outer-term inhabitation falls below this rate (default: 0.01).",
     )
     return parser.parse_args(argv)
 
@@ -482,7 +501,22 @@ def build_paper_audit(
         [*base_records, *learned_kept],
         key=record_position_key,
     )
+    term_positions = _ss.find_kernel_term_positions(
+        text, SUPERPOD_JOB.spot_terms_entity, singles, multi_index
+    )
+    before_term_stats = _ss.classify_kernel_terms_from_positions(
+        term_positions, _ss.scope_records_to_spans(scopes)
+    )
+    promoted_scopes = [
+        record for record in learned_kept if record.get("hx/role") == "scope"
+    ]
+    after_term_stats = _ss.classify_kernel_terms_from_positions(
+        term_positions, _ss.scope_records_to_spans([*scopes, *promoted_scopes])
+    )
     scope_coverage = VIEWER.scope_coverage_stats(text, scopes)
+    promoted_scope_coverage = VIEWER.scope_coverage_stats(
+        text, [*scopes, *promoted_scopes]
+    )
     discourse_coverage = VIEWER.scope_coverage_stats(text, discourse)
     uncovered_rows = extract_uncovered_sentences(
         text,
@@ -494,6 +528,18 @@ def build_paper_audit(
     )
     uncovered_with_known_terms = sum(
         1 for row in uncovered_rows if row.get("known_term_hit_count", 0) > 0
+    )
+    promotion_record = _promotion_cycle.paper_record(
+        raw_id,
+        structure_loss_before=(
+            scope_coverage["sentences"] - scope_coverage["sentences_touched"]
+        ),
+        structure_loss_after=(
+            promoted_scope_coverage["sentences"]
+            - promoted_scope_coverage["sentences_touched"]
+        ),
+        outer_terms_before=before_term_stats["outer"],
+        outer_terms_after=after_term_stats["outer"],
     )
     residuals_with_seed_match = 0
     if seed_signatures:
@@ -524,6 +570,7 @@ def build_paper_audit(
             "char": round(discourse_coverage["char_coverage"] - scope_coverage["char_coverage"], 4),
             "sentence": round(discourse_coverage["sentence_coverage"] - scope_coverage["sentence_coverage"], 4),
         },
+        "promotion_cycle": promotion_record,
         "known_term_feature_source": str(args.ner_kernel),
         "uncovered_sentence_count": len(uncovered_rows),
         "uncovered_sentences_with_known_terms": uncovered_with_known_terms,
@@ -646,6 +693,12 @@ def main(argv: list[str]) -> int:
     output_learned_patterns = build_learned_discourse_patterns(
         candidates, min_paper_count=args.learned_patterns_min_paper_count
     )
+    prior_cycle_reports = read_json(args.promotion_history_json, []) if args.promotion_history_json else []
+    cycle_report = _promotion_cycle.build_cycle_report(
+        [paper["promotion_cycle"] for paper in paper_reports],
+        epsilon=args.loss_of_loss_epsilon,
+        prior_reports=prior_cycle_reports,
+    )
     report = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "run_index": len(ledger.get("runs", [])),
@@ -663,6 +716,7 @@ def main(argv: list[str]) -> int:
         "papers": paper_reports,
         "structure_seed_candidates": candidates,
         "learned_discourse_patterns_count": len(output_learned_patterns),
+        "promotion_cycle": cycle_report,
     }
     write_json(args.out_json, report)
     args.out_html.parent.mkdir(parents=True, exist_ok=True)
@@ -675,6 +729,8 @@ def main(argv: list[str]) -> int:
         "min_paper_count": args.learned_patterns_min_paper_count,
         "patterns": output_learned_patterns,
     })
+    promotion_cycle_out = args.promotion_cycle_out or (args.out_dir / "promotion-cycle.json")
+    write_json(promotion_cycle_out, cycle_report)
 
     if args.advance_ledger:
         ledger.setdefault("runs", []).append({
@@ -689,6 +745,11 @@ def main(argv: list[str]) -> int:
     print(f"Wrote {args.out_json}")
     print(f"Wrote {args.out_html}")
     print(f"Wrote {patterns_out} ({len(output_learned_patterns)} gated patterns)")
+    print(
+        f"Promotion cycle: inhabitation={cycle_report['aggregate']['inhabitation_rate']:.2%}, "
+        f"epsilon={cycle_report['epsilon']:.2%}, "
+        f"stop={cycle_report['stop_decision']['stop']} -> {promotion_cycle_out}"
+    )
     if input_learned_patterns:
         kept = report["learned_records_total"]
         emitted = report["learned_records_emitted_total"]

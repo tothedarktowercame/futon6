@@ -1,7 +1,7 @@
 # Mission: Structure-Seed Promotion — From Replay Labels to a Live Pattern Inducer
 
 **Date:** 2026-05-20
-**Status:** OPEN — INSTANTIATE (sections 3.1–3.3 + anti-clobber filter landed 2026-05-20; loss-of-loss stopping rule open)
+**Status:** OPEN — MEASURED CYCLE LANDED (sections 3.1–3.4 + anti-clobber filter implemented)
 **Owner:** Joe (POC complete on `nlab-wiring.py` / `build-uncovered-sentence-audit.py` / `superpod-job.py`); next-phase delegate TBD
 **Predecessor work in same session:**
 - structure-seed signature aggregation and Stage 5 hook (Codex,
@@ -261,13 +261,15 @@ becomes detectable. At Rob-sized batches (50–100+ papers) more
 signatures will clear `paper_count ≥ 2` and the lift should grow
 proportionally.
 
-### Still open
+### Measured-cycle implementation (2026-12-20)
 
-- **Loss-of-loss stopping rule** (section 3.4) is unimplemented.
-  Track `structure_loss` from `learning_loss` across promotion
-  cycles; promote signatures whose addition reduces residuals.
-  Not blocking for Rob's first batch — this is the meta-loop
-  diagnostic, not correctness.
+The audit now writes `promotion-cycle.json`. Every evaluated paper records
+`structure_loss` and its outer-term frontier before and after learned scope
+patterns are applied. The cycle aggregates those records, reports the
+inhabitation rate, applies the documented default ε of 1%, and records its
+continue/stop decision, readiness checks, restart condition, threshold
+sensitivity, below-threshold episode durations, and history-based
+non-reappearance check.
 
 ## 7. Outer-term count as the scope-development frontier
 
@@ -336,5 +338,5 @@ Test count after this slice: 122 passed.
 ## Acceptance checklist (2026-09-30)
 
 - [x] The information-rich signature, heuristic classification, quarantined regex emission, and anti-clobber slices run on real audit data. (evidence: 30-paper validation and 122-test checkpoint above)
-- [ ] Promotion-cycle records include `structure_loss` and before/after outer-term counts for every evaluated paper.
-- [ ] A measured cycle reports the inhabitation rate and applies the documented loss-of-loss stopping threshold ε.
+- [x] Promotion-cycle records include `structure_loss` and before/after outer-term counts for every evaluated paper.
+- [x] A measured cycle reports the inhabitation rate and applies the documented loss-of-loss stopping threshold ε.

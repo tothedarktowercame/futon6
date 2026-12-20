@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from futon6 import structure_seed as ss
+from futon6 import promotion_cycle
 
 
 def test_normalize_replaces_terms_math_and_lowercases():
@@ -173,3 +174,64 @@ def test_scope_records_to_spans_skips_unparseable():
     assert spans[0]["label"] == "env/proof"
     # Second kept span uses len(match) for end:
     assert spans[1]["start"] == 200 and spans[1]["end"] == 205
+
+
+def test_promotion_cycle_records_every_paper_and_applies_epsilon():
+    records = [
+        promotion_cycle.paper_record(
+            "paper-a",
+            structure_loss_before=20,
+            structure_loss_after=10,
+            outer_terms_before=20,
+            outer_terms_after=10,
+        ),
+        promotion_cycle.paper_record(
+            "paper-b",
+            structure_loss_before=30,
+            structure_loss_after=30,
+            outer_terms_before=30,
+            outer_terms_after=30,
+        ),
+    ]
+    report = promotion_cycle.build_cycle_report(records, epsilon=0.25)
+    assert report["aggregate"]["inhabitation_rate"] == 0.2
+    assert report["stop_decision"] == {
+        "stop": True,
+        "reason": "inhabitation-below-epsilon",
+    }
+    assert report["readiness"]["passing_checks"] == report["readiness"]["total_checks"]
+    assert report["threshold_sensitivity"]["below_threshold_episode_durations"] == [1]
+    assert report["stopped_loop_record"]["restart_condition"]["condition"]
+    assert all("structure_loss" in row and "outer_terms" in row for row in report["papers"])
+
+
+def test_promotion_cycle_rejects_the_exact_missing_per_paper_measurement():
+    incomplete = [{
+        "paper_id": "paper-a",
+        "structure_loss": {"before": 3, "after": 2},
+    }]
+    import pytest
+    with pytest.raises(ValueError, match="outer_terms_before"):
+        promotion_cycle.build_cycle_report(incomplete)
+
+
+def test_promotion_cycle_history_exposes_reappearance_after_stop():
+    first = promotion_cycle.build_cycle_report([
+        promotion_cycle.paper_record(
+            "paper-a",
+            structure_loss_before=100,
+            structure_loss_after=100,
+            outer_terms_before=100,
+            outer_terms_after=100,
+        )
+    ])
+    second = promotion_cycle.build_cycle_report([
+        promotion_cycle.paper_record(
+            "paper-a",
+            structure_loss_before=100,
+            structure_loss_after=90,
+            outer_terms_before=100,
+            outer_terms_after=90,
+        )
+    ], prior_reports=[first])
+    assert not second["stopped_loop_record"]["non_reappearance_check"]["passed"]
