@@ -318,8 +318,8 @@ section 6; outer-term migration is the more direct metric and
 should replace it as the primary number for the next measurement
 cycle.
 
-The loss-of-loss stopping rule (still open) becomes: stop when
-inhabitation rate per cycle drops below some threshold ε.
+The implemented loss-of-loss stopping rule stops when the inhabitation
+rate per cycle drops below the documented threshold ε (1% by default).
 
 ### Tests added in this slice
 
